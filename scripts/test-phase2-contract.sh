@@ -94,4 +94,31 @@ for verb in ("list", "watch", "create", "update", "patch", "delete"):
     assert verb not in (rule.get("verbs") or []), rule
 print("scoped CRD get RBAC contract checks passed")
 PY
+python3 - <<'PYTHON'
+import subprocess
+import yaml
+
+namespace = "custom-enrollments"
+rendered = subprocess.check_output(
+    ["helm", "template", "controller", "chart", "--namespace", namespace], text=True
+)
+resources = {doc["kind"]: doc for doc in yaml.safe_load_all(rendered) if doc}
+deployment = resources["Deployment"]["spec"]["template"]["spec"]
+assert f"--enrollment-namespace={namespace}" in deployment["containers"][0]["args"]
+group = "availability.interactive-node.io"
+assert all(group not in rule["apiGroups"] for rule in resources["ClusterRole"]["rules"])
+role = resources["Role"]
+assert role["metadata"]["namespace"] == namespace
+assert {resource for rule in role["rules"] if group in rule["apiGroups"] for resource in rule["resources"]} == {
+    "nodeactivities", "nodeactivities/status"
+}
+binding = resources["RoleBinding"]
+assert binding["metadata"]["namespace"] == namespace
+assert binding["roleRef"]["kind"] == "Role"
+assert binding["roleRef"]["name"] == role["metadata"]["name"]
+assert binding["subjects"] == [{
+    "kind": "ServiceAccount", "name": deployment["serviceAccountName"], "namespace": namespace
+}]
+print("enrollment namespace RBAC contract checks passed")
+PYTHON
 echo 'phase 2 contract checks passed'

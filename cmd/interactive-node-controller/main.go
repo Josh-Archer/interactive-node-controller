@@ -35,8 +35,9 @@ func run() error {
 	var policy controller.TaintPolicy
 	var eviction controller.EvictionPolicy
 	var metricsAddress, probeAddress string
-	var protectedNamespaces string
+	var enrollmentNamespace, protectedNamespaces string
 	var leaderElect, showVersion bool
+	flag.StringVar(&enrollmentNamespace, "enrollment-namespace", "interactive-node-controller", "trusted namespace for NodeActivity enrollments")
 	flag.StringVar(&policy.Key, "taint-key", "availability.interactive-node.io/state", "taint key exclusively managed by this controller")
 	flag.StringVar(&policy.InteractiveValue, "interactive-taint-value", "interactive", "taint value used for an interactive desktop")
 	flag.StringVar(&policy.ActiveValue, "active-taint-value", "active", "taint value used for an active game")
@@ -79,6 +80,10 @@ func run() error {
 	if err := eviction.Validate(); err != nil {
 		return err
 	}
+	enrollmentCache, err := controller.EnrollmentCacheOptions(enrollmentNamespace)
+	if err != nil {
+		return err
+	}
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
 		return err
@@ -94,6 +99,7 @@ func run() error {
 	}
 	manager, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
+		Cache:                  enrollmentCache,
 		Metrics:                metricsserver.Options{BindAddress: metricsAddress},
 		HealthProbeBindAddress: probeAddress,
 		LeaderElection:         leaderElect,

@@ -48,14 +48,25 @@ duration when first observed, applies the interactive taint while it is valid,
 and removes the annotation when it expires. Metrics `inc_window_active` and
 `inc_next_window_start_timestamp_seconds` report window state and the next start.
 
+The controller accepts `NodeActivity` enrollments only in its trusted namespace.
+Helm uses the release namespace and grants enrollment permissions there. For
+standalone deployments, `--enrollment-namespace` defaults to
+`interactive-node-controller`. Restrict enrollment creation and status writes
+in that namespace to trusted identities.
+
+Before upgrading, review any existing enrollments outside that namespace.
+Remove those enrollments while the old controller can still run their
+finalizers. Recreate any intended enrollments and their reporter permissions
+in the trusted namespace, then point the reporters at the new objects.
+
 Keep exactly one live `NodeActivity` enrollment per Node. Aggregation, sibling
 refresh, and Node drift mapping read a `spec.nodeName` field index, so that
-work follows the enrollments for the Node. If multiple objects across any
-namespaces target the same Node, the controller conservatively aggregates
+work follows the enrollments for the Node. If multiple objects in the trusted
+namespace target the same Node, the controller conservatively aggregates
 their contributions: fresh active-game `NoSchedule` wins, followed by
 fail-closed `NoSchedule`, interactive `PreferNoSchedule`, and idle/no taint.
 Unknown/stale reports contribute the configured fail-closed policy. Equal
-contributions are ordered by namespace/name for deterministic per-node metrics.
+contributions are ordered by name for deterministic per-node metrics.
 The earliest contribution deadline schedules reevaluation. Every duplicate
 reports `TaintApplied=False` with reason `DuplicateEnrollment`; remove duplicates
 to restore a single enrollment. Eviction is suppressed while enrollment is

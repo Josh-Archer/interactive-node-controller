@@ -47,7 +47,11 @@ func TestNodeActivityNodeNameIndexEnvtest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager, err := ctrl.NewManager(config, ctrl.Options{Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}, HealthProbeBindAddress: "0"})
+	enrollmentCache, err := EnrollmentCacheOptions("availability")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager, err := ctrl.NewManager(config, ctrl.Options{Scheme: scheme, Cache: enrollmentCache, Metrics: metricsserver.Options{BindAddress: "0"}, HealthProbeBindAddress: "0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,8 +105,10 @@ func TestNodeActivityNodeNameIndexEnvtest(t *testing.T) {
 		return item
 	}
 	active := create("availability", "active", desktop.Name, availabilityv1alpha1.StateActive, availabilityv1alpha1.ActivityGame)
-	idle := create("other", "idle", desktop.Name, availabilityv1alpha1.StateIdle, availabilityv1alpha1.ActivityIdle)
-	laptopActivity := create("other", "laptop", laptop.Name, availabilityv1alpha1.StateIdle, availabilityv1alpha1.ActivityIdle)
+	idle := create("availability", "idle", desktop.Name, availabilityv1alpha1.StateIdle, availabilityv1alpha1.ActivityIdle)
+	foreignDesktop := create("other", "desktop", desktop.Name, availabilityv1alpha1.StateActive, availabilityv1alpha1.ActivityGame)
+	foreignLaptop := create("other", "laptop", laptop.Name, availabilityv1alpha1.StateActive, availabilityv1alpha1.ActivityGame)
+	laptopActivity := create("availability", "laptop", laptop.Name, availabilityv1alpha1.StateIdle, availabilityv1alpha1.ActivityIdle)
 	poll := func(check func() bool) {
 		t.Helper()
 		if err := wait.PollUntilContextTimeout(ctx, 10*time.Millisecond, 10*time.Second, true, func(context.Context) (bool, error) { return check(), nil }); err != nil {
@@ -166,8 +172,8 @@ func TestNodeActivityNodeNameIndexEnvtest(t *testing.T) {
 		t.Fatalf("laptop received desktop protection: %#v", laptop.Spec.Taints)
 	}
 	poll(func() bool {
-		return sameNames(enrolledNames(desktop.Name), []string{"availability/active", "other/idle"}) &&
-			sameNames(enrolledNames(laptop.Name), []string{"other/laptop"}) &&
+		return sameNames(enrolledNames(desktop.Name), []string{"availability/active", "availability/idle"}) &&
+			sameNames(enrolledNames(laptop.Name), []string{"availability/laptop"}) &&
 			len(enrolledNames("missing")) == 0
 	})
 	if err := direct.Get(ctx, client.ObjectKeyFromObject(active), active); err != nil {
@@ -251,12 +257,20 @@ func TestNodeActivityNodeNameIndexEnvtest(t *testing.T) {
 				return false
 			}
 		}
-		return hasTaint(desktop, "unrelated", "keep", corev1.TaintEffectNoSchedule) && len(enrolledNames(desktop.Name)) == 0 && sameNames(enrolledNames(laptop.Name), []string{"other/laptop"})
+		return hasTaint(desktop, "unrelated", "keep", corev1.TaintEffectNoSchedule) && len(enrolledNames(desktop.Name)) == 0 && sameNames(enrolledNames(laptop.Name), []string{"availability/laptop"})
 	})
 	if err := direct.Get(ctx, types.NamespacedName{Name: laptop.Name}, laptop); err != nil {
 		t.Fatal(err)
 	}
 	if !hasTaint(laptop, "unrelated", "keep", corev1.TaintEffectNoSchedule) || hasTaint(laptop, testPolicy().Key, testPolicy().ActiveValue, corev1.TaintEffectNoSchedule) {
 		t.Fatalf("laptop taints after desktop deletion: %#v", laptop.Spec.Taints)
+	}
+	for _, foreign := range []*availabilityv1alpha1.NodeActivity{foreignDesktop, foreignLaptop} {
+		if err := direct.Get(ctx, client.ObjectKeyFromObject(foreign), foreign); err != nil {
+			t.Fatal(err)
+		}
+		if len(foreign.Finalizers) != 0 || meta.FindStatusCondition(foreign.Status.Conditions, TaintAppliedCondition) != nil {
+			t.Fatalf("controller reconciled out-of-scope enrollment %s: finalizers %v, conditions %v", client.ObjectKeyFromObject(foreign), foreign.Finalizers, foreign.Status.Conditions)
+		}
 	}
 }
