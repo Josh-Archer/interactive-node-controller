@@ -361,6 +361,60 @@ func (h *recoveryHarness) rejectForeignEnrollment() {
 func (h *recoveryHarness) startLeader(name string, waitElected bool) runningLeader {
 	h.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
+	elected := make(chan struct{})
+	var electedOnce sync.Once
+	go h.runLeader(ctx, name, elected, &electedOnce)
+	leader := runningLeader{cancel: cancel, elected: elected}
+	if waitElected {
+		h.waitElected(leader, 30*time.Second)
+	}
+	return leader
+}
+
+// runLeader keeps one in-process controller active until ctx is cancelled.
+// controller-runtime stops the manager when lease renewal fails and does not
+// start another. A Deployment would restart that process. Without the restart,
+// an etcd stall becomes a later assertion failure against a stopped controller.
+func (h *recoveryHarness) runLeader(ctx context.Context, name string, elected chan struct{}, electedOnce *sync.Once) {
+	backoff := time.Second
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		manager, err := h.newRecoveryManager(name)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			h.t.Logf("manager %s: %v", name, err)
+			if !waitOrDone(ctx, backoff) {
+				return
+			}
+			backoff = nextLeaderBackoff(backoff)
+			continue
+		}
+		watchCtx, watchCancel := context.WithCancel(ctx)
+		go func(ch <-chan struct{}) {
+			select {
+			case <-ch:
+				electedOnce.Do(func() { close(elected) })
+			case <-watchCtx.Done():
+			}
+		}(manager.Elected())
+		err = manager.Start(ctx)
+		watchCancel()
+		if !leaderExitShouldRestart(ctx, err) {
+			return
+		}
+		h.t.Logf("manager %s stopped (%v); restarting in-process controller", name, err)
+		if !waitOrDone(ctx, backoff) {
+			return
+		}
+		backoff = nextLeaderBackoff(backoff)
+	}
+}
+
+func (h *recoveryHarness) newRecoveryManager(name string) (ctrl.Manager, error) {
 	lease, renew, retryPeriod := 5*time.Second, 3*time.Second, time.Second
 	manager, err := ctrl.NewManager(h.config, ctrl.Options{
 		Scheme: h.direct.Scheme(), Metrics: metricsserver.Options{BindAddress: "0"}, HealthProbeBindAddress: "0",
@@ -368,33 +422,48 @@ func (h *recoveryHarness) startLeader(name string, waitElected bool) runningLead
 		LeaderElectionReleaseOnCancel: true, LeaseDuration: &lease, RenewDeadline: &renew, RetryPeriod: &retryPeriod,
 	})
 	if err != nil {
-		cancel()
-		h.t.Fatal(err)
+		return nil, err
 	}
 	clientset, err := kubernetes.NewForConfig(h.config)
 	if err != nil {
-		cancel()
-		h.t.Fatal(err)
+		return nil, err
 	}
 	reconciler := &NodeActivityReconciler{
 		Client: manager.GetClient(), Policy: h.policy, Eviction: h.eviction,
 		Evictor: acceptanceEvictor{next: KubernetesEvictionClient{Client: clientset}, recorder: h.accepted}, controllerName: name,
 	}
 	if err := reconciler.SetupWithManager(manager); err != nil {
-		cancel()
-		h.t.Fatal(err)
+		return nil, err
 	}
-	go func() {
-		err := manager.Start(ctx)
-		if err != nil && !errors.Is(err, context.Canceled) && !strings.Contains(err.Error(), "leader election lost") {
-			h.t.Errorf("manager %s: %v", name, err)
-		}
-	}()
-	leader := runningLeader{cancel: cancel, elected: manager.Elected()}
-	if waitElected {
-		h.waitElected(leader, 30*time.Second)
+	return manager, nil
+}
+
+// leaderExitShouldRestart is false when the harness cancelled the leader
+// (handoff or cleanup). A non-nil error with an active context is an
+// unexpected stop, including controller-runtime's "leader election lost".
+func leaderExitShouldRestart(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return false
 	}
-	return leader
+	return err != nil
+}
+
+func nextLeaderBackoff(current time.Duration) time.Duration {
+	if current >= 5*time.Second {
+		return 5 * time.Second
+	}
+	return current * 2
+}
+
+func waitOrDone(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 func (h *recoveryHarness) waitElected(leader runningLeader, timeout time.Duration) {
@@ -1439,5 +1508,26 @@ func moduleRoot(t *testing.T) string {
 			t.Fatal("go.mod not found")
 		}
 		dir = parent
+	}
+}
+
+func TestLeaderExitShouldRestart(t *testing.T) {
+	active := context.Background()
+	if !leaderExitShouldRestart(active, errors.New("leader election lost")) {
+		t.Fatal("unexpected leader loss should restart the in-process controller")
+	}
+	if leaderExitShouldRestart(active, nil) {
+		t.Fatal("nil exit should not restart")
+	}
+	if leaderExitShouldRestart(active, context.Canceled) {
+		t.Fatal("context.Canceled should not restart")
+	}
+	ctx, cancel := context.WithCancel(active)
+	cancel()
+	if leaderExitShouldRestart(ctx, errors.New("leader election lost")) {
+		t.Fatal("cancelled harness context should not restart")
+	}
+	if nextLeaderBackoff(time.Second) != 2*time.Second || nextLeaderBackoff(5*time.Second) != 5*time.Second {
+		t.Fatalf("backoff = %s then %s", nextLeaderBackoff(time.Second), nextLeaderBackoff(5*time.Second))
 	}
 }

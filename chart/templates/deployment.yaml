@@ -34,6 +34,7 @@ spec:
           image: {{ include "interactive-node-controller.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
+            - {{ printf "--enrollment-namespace=%s" .Release.Namespace | quote }}
             - --taint-key={{ .Values.taint.key }}
             - --interactive-taint-value={{ .Values.taint.interactiveValue }}
             - --active-taint-value={{ .Values.taint.activeValue }}

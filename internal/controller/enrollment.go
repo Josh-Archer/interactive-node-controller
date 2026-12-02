@@ -9,7 +9,9 @@ import (
 	availabilityv1alpha1 "github.com/Josh-Archer/interactive-node-controller/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -26,7 +28,18 @@ type enrollmentProtection struct {
 	transitionReason string
 }
 
-// Aggregate every live enrollment for this Node across namespaces. The
+// EnrollmentCacheOptions scopes NodeActivity watches and cached reads to one
+// trusted namespace. Nodes and workload data retain their cluster-wide scope.
+func EnrollmentCacheOptions(namespace string) (cache.Options, error) {
+	if problems := validation.IsDNS1123Label(namespace); len(problems) != 0 {
+		return cache.Options{}, fmt.Errorf("invalid enrollment namespace %q: %s", namespace, problems[0])
+	}
+	return cache.Options{ByObject: map[client.Object]cache.ByObject{
+		&availabilityv1alpha1.NodeActivity{}: {Namespaces: map[string]cache.Config{namespace: {}}},
+	}}, nil
+}
+
+// Aggregate every live enrollment visible in the NodeActivity cache. The
 // spec.nodeName index keeps the lookup proportional to matching enrollments.
 // Ordering makes equal contributions deterministic without process-local
 // ownership or winner state.
