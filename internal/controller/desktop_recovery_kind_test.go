@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -414,6 +415,15 @@ func (h *recoveryHarness) runLeader(ctx context.Context, name string, elected ch
 	}
 }
 
+// controller-runtime retains registered controller names for the lifetime of
+// the process. A manager recreated after lease loss needs a fresh metrics
+// name, but must still compete for the same recoveryLeaderElectionID.
+var recoveryControllerSequence atomic.Uint64
+
+func nextRecoveryControllerName(leader string) string {
+	return fmt.Sprintf("%s-%d", leader, recoveryControllerSequence.Add(1))
+}
+
 func (h *recoveryHarness) newRecoveryManager(name string) (ctrl.Manager, error) {
 	lease, renew, retryPeriod := 5*time.Second, 3*time.Second, time.Second
 	manager, err := ctrl.NewManager(h.config, ctrl.Options{
@@ -430,7 +440,8 @@ func (h *recoveryHarness) newRecoveryManager(name string) (ctrl.Manager, error) 
 	}
 	reconciler := &NodeActivityReconciler{
 		Client: manager.GetClient(), Policy: h.policy, Eviction: h.eviction,
-		Evictor: acceptanceEvictor{next: KubernetesEvictionClient{Client: clientset}, recorder: h.accepted}, controllerName: name,
+		Evictor:        acceptanceEvictor{next: KubernetesEvictionClient{Client: clientset}, recorder: h.accepted},
+		controllerName: nextRecoveryControllerName(name),
 	}
 	if err := reconciler.SetupWithManager(manager); err != nil {
 		return nil, err
@@ -1508,6 +1519,13 @@ func moduleRoot(t *testing.T) string {
 			t.Fatal("go.mod not found")
 		}
 		dir = parent
+	}
+}
+
+func TestRecoveryControllerNameAfterRestart(t *testing.T) {
+	first := nextRecoveryControllerName("recovery-b")
+	if restarted := nextRecoveryControllerName("recovery-b"); restarted == first {
+		t.Fatalf("restarted manager reused controller name %q", first)
 	}
 }
 
