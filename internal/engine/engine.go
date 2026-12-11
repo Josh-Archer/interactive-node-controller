@@ -50,6 +50,9 @@ func (e *Evaluator) Next(observations []signals.Observation, now time.Time) repo
 			observedAt = e.lastGood
 			if now.Sub(e.lastGood) >= e.staleAfter {
 				state = reporter.StateStale
+				// A stale host must re-earn its activity through the normal
+				// debounce; otherwise one recovered sample would release it.
+				e.current = signals.ActivityUnknown
 				reason = fmt.Sprintf("last successful observation is stale: %s", reason)
 			}
 		} else {
