@@ -63,7 +63,8 @@ func builtInGameMatch(name, commandLine, executable string) (bool, string) {
 	lowerName := strings.ToLower(name)
 	lowerCommand := strings.ToLower(commandLine)
 	lowerExecutable := strings.ToLower(filepath.Base(executable))
-	if lowerName == "gamescope" || strings.Contains(lowerCommand, "gamescope --") {
+	fields := strings.Fields(lowerCommand)
+	if lowerName == "gamescope" || (len(fields) > 0 && filepath.Base(fields[0]) == "gamescope") {
 		return true, "gamescope process detected"
 	}
 	if lowerName == "reaper" && strings.Contains(lowerCommand, "appid=") {
@@ -75,10 +76,27 @@ func builtInGameMatch(name, commandLine, executable string) (bool, string) {
 	if lowerName == "wine" || lowerName == "wine64" || lowerName == "wine-preloader" || lowerName == "wine64-preloader" || lowerName == "proton" || lowerName == "proton-preloader" || strings.HasPrefix(lowerExecutable, "wine") {
 		return true, fmt.Sprintf("Proton/Wine game process %q detected", name)
 	}
-	if strings.Contains(lowerCommand, "/proton") && (strings.Contains(lowerCommand, "run") || strings.Contains(lowerCommand, "waitforexitandrun")) {
+	if isProtonLaunch(fields) {
 		return true, "Proton game launch detected"
 	}
 	return false, ""
+}
+
+// isProtonLaunch reports whether argv looks like "<...>/proton run|waitforexitandrun ...",
+// optionally behind one interpreter (e.g. "python /path/proton run"). The verb must be
+// an exact argument so unrelated paths such as /proton-notes/running.txt do not match.
+func isProtonLaunch(fields []string) bool {
+	for i := 0; i < len(fields) && i < 2; i++ {
+		if !strings.Contains(fields[i], "/proton") {
+			continue
+		}
+		for _, arg := range fields[i+1:] {
+			if arg == "run" || arg == "waitforexitandrun" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func readLimited(path string, limit int64) ([]byte, error) {

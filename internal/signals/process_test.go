@@ -42,6 +42,37 @@ func TestProcessProviderDetectsGamesFromFakeProc(t *testing.T) {
 	}
 }
 
+func TestProcessProviderIgnoresLooseCommandLineMentions(t *testing.T) {
+	for i, cmdline := range []string{
+		`pgrep -f gamescope --`,
+		`grep gamescope -- /var/log/syslog`,
+		`vim /home/me/proton-notes/running.txt`,
+		`less /opt/proton/run`,
+	} {
+		root := t.TempDir()
+		writeFakeProcess(t, root, 300+i, strings.Fields(cmdline)[0], cmdline, "")
+		activity, _, err := (ProcessProvider{ProcRoot: root}).Observe(context.Background())
+		if err != nil || activity != ActivityIdle {
+			t.Fatalf("%q: Observe() = (%q, %v), want idle", cmdline, activity, err)
+		}
+	}
+}
+
+func TestProcessProviderStillDetectsWrappedLaunches(t *testing.T) {
+	for i, cmdline := range []string{
+		`/usr/bin/gamescope -W 1920 -- game`,
+		`python3 /steam/compatibilitytools.d/GE-Proton9/proton waitforexitandrun /games/g.exe`,
+		`/steam/Proton/proton run /games/g.exe`,
+	} {
+		root := t.TempDir()
+		writeFakeProcess(t, root, 400+i, "x", cmdline, "")
+		activity, _, err := (ProcessProvider{ProcRoot: root}).Observe(context.Background())
+		if err != nil || activity != ActivityGame {
+			t.Fatalf("%q: Observe() = (%q, %v), want game", cmdline, activity, err)
+		}
+	}
+}
+
 func TestProcessProviderIgnoresUnrelatedSteamProcess(t *testing.T) {
 	root := t.TempDir()
 	writeFakeProcess(t, root, 200, "steam", "steam", "")
