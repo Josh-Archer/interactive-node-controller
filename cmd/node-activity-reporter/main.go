@@ -119,7 +119,7 @@ func reportLoop(ctx context.Context, cfg config.Config, providers []signals.Prov
 	for {
 		now := time.Now()
 		status := evaluator.Next(signals.Collect(ctx, providers), now)
-		if lastReport.IsZero() || status.Generation != lastGeneration || now.Sub(lastReport) >= cfg.Agent.HeartbeatInterval.Duration {
+		if shouldReport(now, lastReport, lastGeneration, status.Generation, cfg.Agent.HeartbeatInterval.Duration, cfg.Agent.SampleInterval.Duration) {
 			if err := destination.Report(ctx, status); err != nil {
 				slog.Error("report NodeActivity status", "error", err)
 			} else {
@@ -134,6 +134,20 @@ func reportLoop(ctx context.Context, cfg config.Config, providers []signals.Prov
 		case <-ticker.C:
 		}
 	}
+}
+
+// shouldReport reports whether a status must be sent now: on the first sample,
+// when the generation changed, or when a heartbeat is due. Iterations are driven
+// by a ticker, so their start times jitter slightly around multiples of the
+// sample interval. A strict elapsed >= heartbeat comparison would skip a tick
+// that lands a few microseconds early and delay the heartbeat by a whole sample
+// interval, so a heartbeat is treated as due once it is within half a sample
+// interval of its deadline.
+func shouldReport(now, lastReport time.Time, lastGeneration, generation int64, heartbeat, sample time.Duration) bool {
+	if lastReport.IsZero() || generation != lastGeneration {
+		return true
+	}
+	return now.Sub(lastReport)+sample/2 >= heartbeat
 }
 
 func providerNames(providers []signals.Provider) []string {
