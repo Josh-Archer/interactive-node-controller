@@ -105,3 +105,35 @@ func TestKubernetesReporterReloadsTokenAndReportsErrors(t *testing.T) {
 }
 
 func reporterStateActive() State { return StateActive }
+
+func TestKubernetesReporterDoesNotFollowRedirects(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("secret-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var hits []string
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		hits = append(hits, request.URL.String()+" auth="+request.Header.Get("Authorization"))
+		h := make(http.Header)
+		h.Set("Location", "http://cluster.example:6443/elsewhere")
+		return &http.Response{StatusCode: http.StatusTemporaryRedirect, Status: "307 Temporary Redirect", Body: io.NopCloser(strings.NewReader("")), Header: h, Request: request}, nil
+	})}
+	cfg := config.KubernetesConfig{
+		APIServer: "https://cluster.example:6443", Namespace: "interactive-node-controller", Name: "workstation-1",
+		TokenFile: tokenFile, CAFile: "/unused/in/injected-client", Timeout: config.Duration{Duration: time.Second},
+	}
+	reporter, err := NewKubernetesWithClient(cfg, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.CheckRedirect != nil {
+		t.Fatal("caller's client was mutated")
+	}
+	err = reporter.Report(context.Background(), Status{State: reporterStateActive(), ObservedAt: time.Unix(1, 0).UTC(), HeartbeatAt: time.Unix(2, 0).UTC()})
+	if err == nil || !strings.Contains(err.Error(), "307") {
+		t.Fatalf("expected redirect to surface as error, got %v", err)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("redirect was followed: %v", hits)
+	}
+}
