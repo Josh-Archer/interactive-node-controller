@@ -52,6 +52,50 @@ Releases:
 - `checksums.txt` with SHA-256 digests
 - `checksums.txt.bundle` containing the Sigstore Cosign verification bundle
 
+## API stability and deprecation
+
+The `NodeActivity` API (`availability.interactive-node.io`) is versioned
+separately from releases. The version in `apiVersion` states what consumers can
+rely on:
+
+| Level | Guarantee |
+| --- | --- |
+| Alpha (`v1alpha1`) | May change incompatibly in any release that is marked breaking. No deprecation window is promised. |
+| Beta (`v1beta1`) | No incompatible change within the version. A beta version stays served for the deprecation window below after its replacement becomes the storage version. |
+| GA (`v1`) | No incompatible change. Removal requires a new major release. |
+
+An incompatible change to a served version is any of:
+
+- removing or renaming a field, or changing its type or meaning;
+- making an optional field required, or narrowing what a field accepts
+  (a tighter pattern, a removed enum value, a lower maximum);
+- removing a condition type or reversing what its `True` and `False` mean;
+- no longer serving the version.
+
+Adding an optional field, an enum value in `status`, or a condition type is
+compatible. Condition `reason` and `message` text, log lines and metric help
+strings are not part of the API.
+
+Deprecation:
+
+- A deprecated version is marked `deprecated: true` in the CRD, so the API
+  server returns a warning on every request, and is called out in the release
+  notes.
+- It stays served for at least 90 days and at least one minor release after the
+  release that deprecates it.
+- Ending service for a version is a breaking change. It ships as a `type!:`
+  commit, which makes `auto-release.yml` cut a minor release while the major
+  version is 0.
+- Stored objects must be migrated to the new storage version before the old
+  version is removed from the CRD.
+
+Controller flags, Helm values and reporter configuration keys follow the same
+rule for breaking changes (`type!:`, called out in the release notes) but have
+no fixed deprecation window while the major version is 0.
+
+The plan for graduating `NodeActivity` to `v1beta1`, including the conversion
+approach, is in [docs/proposals/v1beta1-api.md](docs/proposals/v1beta1-api.md).
+
 ## Artifact Verification
 
 Published release images, OCI Helm charts, and host reporter binaries can be verified before deployment:
