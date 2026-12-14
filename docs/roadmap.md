@@ -74,6 +74,15 @@ Tracked in [#18](https://github.com/Josh-Archer/interactive-node-controller/issu
 - GHCR image and OCI Helm chart are pullable without a GitHub token — [#16](https://github.com/Josh-Archer/interactive-node-controller/issues/16).
 - The GitHub repository is public; this repo still never deploys to a consumer cluster — [#17](https://github.com/Josh-Archer/interactive-node-controller/issues/17).
 
+## API graduation
+
+`NodeActivity` is served as `v1alpha1` only. The plan for `v1beta1` (field
+review, conversion approach, migration sequence) is in
+[proposals/v1beta1-api.md](proposals/v1beta1-api.md), tracked by
+[#74](https://github.com/Josh-Archer/interactive-node-controller/issues/74).
+The stability levels and deprecation policy are in
+[VERSIONING.md](../VERSIONING.md#api-stability-and-deprecation).
+
 ## Release model
 
 PR CI uses least privilege and concurrency cancellation. It validates the Go

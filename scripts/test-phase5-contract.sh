@@ -41,6 +41,14 @@ grep -q 'token.actions.githubusercontent.com' docs/artifact-verification.md
 grep -q 'docs/artifact-verification.md' README.md
 grep -q 'docs/artifact-verification.md' VERSIONING.md
 
+# API stability policy and the v1beta1 plan (#74).
+grep -q '^## API stability and deprecation$' VERSIONING.md
+grep -q 'deprecated: true' VERSIONING.md
+grep -q 'docs/proposals/v1beta1-api.md' VERSIONING.md
+test -s docs/proposals/v1beta1-api.md
+grep -q 'conversion.strategy: None' docs/proposals/v1beta1-api.md
+grep -q 'proposals/v1beta1-api.md' docs/roadmap.md
+
 # Verify release pipeline security invariants
 grep -q 'cosign sign --yes' .github/workflows/release.yml
 grep -q 'provenance: mode=max' .github/workflows/release.yml
