@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	v1alpha1 "github.com/Josh-Archer/interactive-node-controller/api/v1alpha1"
 	"github.com/Josh-Archer/interactive-node-controller/internal/reporter"
@@ -110,12 +111,31 @@ func (e *Evaluator) Next(observations []signals.Observation, now time.Time) repo
 	return reporter.Status{
 		State:       state,
 		Activity:    v1alpha1.Activity(activity),
-		Reason:      reason,
+		Reason:      boundReason(reason),
 		ObservedAt:  e.lastObserved.UTC(),
 		HeartbeatAt: now.UTC(),
 		Generation:  e.generation,
 		FailClosed:  true,
 	}
+}
+
+// reasonTruncatedSuffix marks a reason cut to fit the CRD limit.
+const reasonTruncatedSuffix = "... (truncated)"
+
+// boundReason keeps reason within the CRD maxLength of status.reason. Provider
+// errors, aggregation, and stale or debounce prefixes have no length bound of
+// their own, and one oversized reason makes the API server reject every
+// heartbeat (#126). The cut is UTF-8 safe and counted in bytes, which is never
+// fewer than the characters the schema counts.
+func boundReason(reason string) string {
+	if len(reason) <= v1alpha1.MaxStatusReasonLength {
+		return reason
+	}
+	n := v1alpha1.MaxStatusReasonLength - len(reasonTruncatedSuffix)
+	for n > 0 && !utf8.RuneStart(reason[n]) {
+		n--
+	}
+	return reason[:n] + reasonTruncatedSuffix
 }
 
 func (e *Evaluator) requiredSamples(activity signals.Activity) int {

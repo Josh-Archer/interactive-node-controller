@@ -128,6 +128,11 @@ func (in *AdmissionStatus) DeepCopy() *AdmissionStatus {
 // preserved while it refreshes the host-owned fields. Admission is
 // controller-owned; the reporter leaves it nil and omitempty keeps the patch
 // from clearing it.
+// MaxStatusReasonLength is the CRD maxLength of status.reason. The API server
+// rejects a whole status update whose reason is longer, so reporters must bound
+// the reason before they send it.
+const MaxStatusReasonLength = 1024
+
 type NodeActivityStatus struct {
 	State        State               `json:"state"`
 	Activity     Activity            `json:"activity"`
