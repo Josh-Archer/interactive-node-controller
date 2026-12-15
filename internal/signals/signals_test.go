@@ -588,3 +588,74 @@ func TestCollectConvertsProviderErrorsToUnknown(t *testing.T) {
 		t.Fatalf("Collect() = %#v", observations)
 	}
 }
+
+func TestLogindSessionClassGatesInteractive(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		class string
+		want  Activity
+	}{
+		{name: "display-manager greeter is idle", class: "Class=greeter\n", want: ActivityIdle},
+		{name: "lock-screen session is idle", class: "Class=lock-screen\n", want: ActivityIdle},
+		{name: "background session is idle", class: "Class=background\n", want: ActivityIdle},
+		{name: "background-light session is idle", class: "Class=background-light\n", want: ActivityIdle},
+		{name: "manager session is idle", class: "Class=manager\n", want: ActivityIdle},
+		{name: "unrecognized class is idle", class: "Class=something-new\n", want: ActivityIdle},
+		{name: "user session is interactive", class: "Class=user\n", want: ActivityInteractive},
+		{name: "user-early session is interactive", class: "Class=user-early\n", want: ActivityInteractive},
+		{name: "user-incomplete session is interactive", class: "Class=user-incomplete\n", want: ActivityInteractive},
+		{name: "user-light session is interactive", class: "Class=user-light\n", want: ActivityInteractive},
+		{name: "uppercase user class is interactive", class: "Class=User\n", want: ActivityInteractive},
+		{name: "missing class keeps legacy interactive", class: "", want: ActivityInteractive},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var showArgs []string
+			provider := LogindProvider{
+				Command:        "/usr/bin/loginctl",
+				GraphicalTypes: map[string]struct{}{"wayland": {}},
+				Timeout:        time.Second,
+				Runner: runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+					if reflect.DeepEqual(args[:1], []string{"list-sessions"}) {
+						return []byte("c1 120 gdm seat0 tty1\n"), nil
+					}
+					showArgs = args
+					return []byte("Active=yes\nType=wayland\nIdleHint=no\nLockedHint=no\n" + test.class), nil
+				}),
+			}
+			activity, reason, err := provider.Observe(context.Background())
+			if err != nil || activity != test.want {
+				t.Fatalf("Observe() = %q, %q, %v; want %q", activity, reason, err, test.want)
+			}
+			found := false
+			for _, arg := range showArgs {
+				if arg == "--property=Class" {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("show-session args %v do not request the session Class", showArgs)
+			}
+		})
+	}
+}
+
+func TestLogindGreeterDoesNotHideLaterUserSession(t *testing.T) {
+	provider := LogindProvider{
+		Command:        "/usr/bin/loginctl",
+		GraphicalTypes: map[string]struct{}{"wayland": {}, "x11": {}},
+		Timeout:        time.Second,
+		Runner: runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if reflect.DeepEqual(args[:1], []string{"list-sessions"}) {
+				return []byte("c1 120 gdm seat0 tty1\n3 1000 josh seat0 tty2\n"), nil
+			}
+			if args[1] == "c1" {
+				return []byte("Active=yes\nType=wayland\nClass=greeter\n"), nil
+			}
+			return []byte("Active=yes\nType=x11\nClass=user\n"), nil
+		}),
+	}
+	activity, reason, err := provider.Observe(context.Background())
+	if err != nil || activity != ActivityInteractive || !strings.Contains(reason, "session 3") {
+		t.Fatalf("Observe() = %q, %q, %v; want interactive from session 3", activity, reason, err)
+	}
+}
