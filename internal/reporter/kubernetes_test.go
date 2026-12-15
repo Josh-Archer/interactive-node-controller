@@ -137,3 +137,32 @@ func TestKubernetesReporterDoesNotFollowRedirects(t *testing.T) {
 		t.Fatalf("redirect was followed: %v", hits)
 	}
 }
+
+// A dotted NodeActivity name (DNS subdomain, e.g. an FQDN Node name) must map
+// to exactly that object's status subresource and nothing else (#120).
+func TestKubernetesReporterPatchesDottedNodeActivityName(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var rawPath, path string
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		rawPath, path = request.URL.EscapedPath(), request.URL.Path
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(strings.NewReader("{}")), Header: make(http.Header)}, nil
+	})}
+	cfg := config.KubernetesConfig{
+		APIServer: "https://cluster.example:6443", Namespace: "interactive-node-controller", Name: "desktop.lan",
+		TokenFile: tokenFile, CAFile: "/unused", Timeout: config.Duration{Duration: time.Second},
+	}
+	reporter, err := NewKubernetesWithClient(cfg, client)
+	if err != nil {
+		t.Fatalf("NewKubernetesWithClient() = %v", err)
+	}
+	if err := reporter.Report(context.Background(), Status{State: reporterStateActive(), Activity: v1alpha1.ActivityGame, FailClosed: true}); err != nil {
+		t.Fatal(err)
+	}
+	want := "/apis/availability.interactive-node.io/v1alpha1/namespaces/interactive-node-controller/nodeactivities/desktop.lan/status"
+	if path != want || rawPath != want {
+		t.Fatalf("path = %q (raw %q), want %q", path, rawPath, want)
+	}
+}
