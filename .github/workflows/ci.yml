@@ -35,7 +35,7 @@ jobs:
         run: |
           go install sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.0.0-20250517180713-32e5e9e948a5
           echo "KUBEBUILDER_ASSETS=$(setup-envtest use -p path 1.32.0)" >> "$GITHUB_ENV"
-      - run: go test ./internal/controller -run 'Test(EnrollmentAPIIntegration|EvictionAPIPreconditions|NodeActivityNodeNameIndexEnvtest)$' -count=1 -v
+      - run: go test ./internal/controller -run 'Test(EnrollmentAPIIntegration|EvictionAPIPreconditions|NodeActivityNodeNameIndexEnvtest|ReporterReasonLimitEnvtest)$' -count=1 -v
   eviction-kind:
     # Disabled (Josh's decision, 2026-11-03): kind needs privileged Docker that the
     # uecb-shared runners lack, so kubeadm init fails. Re-enable on a runner with privileged Docker.

@@ -107,7 +107,7 @@ func parseUtilization(output string) ([]int, error) {
 		}
 		value, err := strconv.Atoi(line)
 		if err != nil || value < 0 || value > 100 {
-			return nil, fmt.Errorf("invalid NVIDIA utilization %q", line)
+			return nil, fmt.Errorf("invalid NVIDIA utilization %q", shorten(line, 128))
 		}
 		values = append(values, value)
 	}

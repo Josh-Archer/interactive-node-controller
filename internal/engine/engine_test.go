@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	v1alpha1 "github.com/Josh-Archer/interactive-node-controller/api/v1alpha1"
 	"github.com/Josh-Archer/interactive-node-controller/internal/reporter"
@@ -128,5 +130,47 @@ func TestShortUnknownBlipKeepsEstablishedActivity(t *testing.T) {
 	}
 	if s := e.Next(observe(signals.ActivityIdle), now.Add(time.Second)); s.State != reporter.StateIdle {
 		t.Fatalf("recovery after blip = %q, want idle", s.State)
+	}
+}
+
+func TestEvaluatorBoundsReasonToCRDLimit(t *testing.T) {
+	evaluator := New(time.Minute, DebounceSamples{Game: 1, Interactive: 1, Idle: 1})
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	long := strings.Repeat("x", 4000)
+	status := evaluator.Next([]signals.Observation{{Provider: "nvidia", Activity: signals.ActivityUnknown, Reason: long}}, now)
+	if len(status.Reason) > v1alpha1.MaxStatusReasonLength {
+		t.Fatalf("reason is %d bytes, over the %d-byte CRD limit", len(status.Reason), v1alpha1.MaxStatusReasonLength)
+	}
+	if !strings.HasPrefix(status.Reason, "nvidia: xxx") || !strings.HasSuffix(status.Reason, reasonTruncatedSuffix) {
+		t.Fatalf("truncated reason lost its prefix or marker: %q...%q", status.Reason[:20], status.Reason[len(status.Reason)-20:])
+	}
+	if status.State != reporter.StateUnknown || !status.FailClosed {
+		t.Fatalf("bounding the reason changed fail-closed semantics: %#v", status)
+	}
+}
+
+func TestBoundReason(t *testing.T) {
+	short := "game-process: process name \"game\" matched (pid 1)"
+	if got := boundReason(short); got != short {
+		t.Fatalf("short reason changed: %q", got)
+	}
+	exact := strings.Repeat("a", v1alpha1.MaxStatusReasonLength)
+	if got := boundReason(exact); got != exact {
+		t.Fatalf("reason at the limit was truncated")
+	}
+	// A multi-byte rune straddling the cut must not be split.
+	cut := v1alpha1.MaxStatusReasonLength - len(reasonTruncatedSuffix)
+	multi := strings.Repeat("a", cut-1) + "é" + strings.Repeat("b", 100)
+	got := boundReason(multi)
+	if !utf8.ValidString(got) || len(got) > v1alpha1.MaxStatusReasonLength {
+		t.Fatalf("multi-byte cut produced invalid or oversized reason (%d bytes)", len(got))
+	}
+	if got != strings.Repeat("a", cut-1)+reasonTruncatedSuffix {
+		t.Fatalf("unexpected cut: %q", got[len(got)-30:])
+	}
+	// Invalid UTF-8 earlier in the reason must not empty the result.
+	invalid := "\xff" + strings.Repeat("c", 2000)
+	if got := boundReason(invalid); len(got) != v1alpha1.MaxStatusReasonLength || !strings.HasPrefix(got, "\xffccc") {
+		t.Fatalf("invalid UTF-8 prefix broke truncation: %d bytes", len(got))
 	}
 }
