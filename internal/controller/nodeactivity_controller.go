@@ -29,6 +29,11 @@ const (
 	// be evaluated. The message names each bad field. Heartbeat and live-activity
 	// protection still reconcile.
 	InvalidScheduleCondition = "InvalidSchedule"
+	// InvalidHoldCondition is True when the hold annotation is not a positive
+	// duration. The hold is not applied, the annotation is left for the
+	// operator to fix, and heartbeat and live-activity protection still
+	// reconcile. A fresh idle host fails closed while the hold is invalid.
+	InvalidHoldCondition = "InvalidHold"
 	// InvalidHeartbeatCondition is True when status.heartbeatAt is further ahead
 	// of the controller clock than heartbeat-skew. The node fails closed. The
 	// timestamp does not authorize eviction. A later timestamp inside the
@@ -181,6 +186,9 @@ func (r *NodeActivityReconciler) Reconcile(ctx context.Context, request ctrl.Req
 			if err := r.setScheduleCondition(ctx, activity, scheduleErr); err != nil {
 				return ctrl.Result{}, err
 			}
+			if err := r.setHoldCondition(ctx, activity, validateHold(activity)); err != nil {
+				return ctrl.Result{}, err
+			}
 			if err := r.setHeartbeatCondition(ctx, activity); err != nil {
 				return ctrl.Result{}, err
 			}
@@ -232,6 +240,9 @@ func (r *NodeActivityReconciler) Reconcile(ctx context.Context, request ctrl.Req
 		return ctrl.Result{}, err
 	}
 	if err := r.setScheduleCondition(ctx, activity, scheduleErr); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.setHoldCondition(ctx, activity, validateHold(activity)); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := r.setHeartbeatCondition(ctx, activity); err != nil {
@@ -485,6 +496,7 @@ const (
 	admissionMissingHeartbeat     = "missing-heartbeat"
 	admissionInvalidHeartbeat     = "invalid-heartbeat"
 	admissionInvalidSchedule      = "invalid-schedule"
+	admissionInvalidHold          = "invalid-hold"
 	admissionUnknownState         = "unknown-state"
 	admissionStaleState           = "stale-state"
 	admissionUnsupportedActivity  = "unsupported-activity"
@@ -574,6 +586,19 @@ func (r *NodeActivityReconciler) decidePolicy(activity *availabilityv1alpha1.Nod
 	heartbeat := transitionCandidate{at: heartbeatDeadline, kind: transitionHeartbeat}
 	switch activity.Status.State {
 	case availabilityv1alpha1.StateIdle:
+		if holdErr := validateHold(activity); holdErr != nil {
+			// The operator asked for a hold that cannot be evaluated. Do not
+			// admit a fresh idle host as if no hold had been requested.
+			taint, message, delay := r.failClosed(holdErr.Error())
+			decision.taint = taint
+			decision.message = message
+			decision.admissionReason = admissionInvalidHold
+			decision.requeueAfter = minPositive(delay, minPositive(remaining, windowWait))
+			if taint == nil {
+				decision.nextTransition, decision.transitionReason = earliestTransition(now, heartbeat)
+			}
+			return decision, nil
+		}
 		if holdUntil := holdExpiry(activity); holdUntil.After(now) {
 			decision.taint = &corev1.Taint{Key: r.Policy.Key, Value: r.Policy.InteractiveValue, Effect: corev1.TaintEffectPreferNoSchedule}
 			decision.message = "time-boxed availability hold"
@@ -711,8 +736,27 @@ func holdExpiry(activity *availabilityv1alpha1.NodeActivity) time.Time {
 	return start.Add(duration)
 }
 
+// validateHold reports a hold annotation that is set but is not a positive
+// duration. An absent or empty annotation is valid.
+func validateHold(activity *availabilityv1alpha1.NodeActivity) error {
+	if activity.Annotations == nil {
+		return nil
+	}
+	value := activity.Annotations[HoldAnnotation]
+	if value == "" {
+		return nil
+	}
+	duration, err := time.ParseDuration(value)
+	if err != nil || duration <= 0 {
+		return fmt.Errorf("annotation %s %q must be a positive duration", HoldAnnotation, value)
+	}
+	return nil
+}
+
 // reconcileHold anchors duration-based overrides once, then removes both
-// annotations when their time box expires.
+// annotations when their time box expires. An invalid hold is left untouched
+// and reported through InvalidHold; it must not abort reconciliation, or a
+// typo would freeze the node's taints and skip heartbeat protection.
 func (r *NodeActivityReconciler) reconcileHold(ctx context.Context, activity *availabilityv1alpha1.NodeActivity, now time.Time) error {
 	value := ""
 	if activity.Annotations != nil {
@@ -726,9 +770,8 @@ func (r *NodeActivityReconciler) reconcileHold(ctx context.Context, activity *av
 		delete(activity.Annotations, holdStartAnnotation)
 		return r.Patch(ctx, activity, client.MergeFrom(before))
 	}
-	duration, err := time.ParseDuration(value)
-	if err != nil || duration <= 0 {
-		return fmt.Errorf("annotation %s must be a positive duration", HoldAnnotation)
+	if validateHold(activity) != nil {
+		return nil
 	}
 	if activity.Annotations[holdStartAnnotation] == "" {
 		before := activity.DeepCopy()
@@ -845,6 +888,32 @@ func (r *NodeActivityReconciler) setScheduleCondition(ctx context.Context, activ
 		condition.Status = metav1.ConditionTrue
 		condition.Reason = "InvalidSchedule"
 		condition.Message = scheduleErr.Error() + "; scheduled windows were not applied; live activity and heartbeat protection still apply"
+	}
+	meta.SetStatusCondition(&activity.Status.Conditions, condition)
+	if reflect.DeepEqual(before.Status, activity.Status) {
+		return nil
+	}
+	return r.Status().Patch(ctx, activity, client.MergeFrom(before))
+}
+
+func (r *NodeActivityReconciler) setHoldCondition(ctx context.Context, activity *availabilityv1alpha1.NodeActivity, holdErr error) error {
+	existing := meta.FindStatusCondition(activity.Status.Conditions, InvalidHoldCondition)
+	if holdErr == nil && (existing == nil || existing.Status == metav1.ConditionFalse) {
+		return nil
+	}
+	before := activity.DeepCopy()
+	condition := metav1.Condition{
+		Type:               InvalidHoldCondition,
+		Status:             metav1.ConditionFalse,
+		Reason:             "HoldValid",
+		Message:            "availability hold annotation is valid or absent",
+		ObservedGeneration: activity.Generation,
+		LastTransitionTime: metav1.NewTime(r.clock().Now()),
+	}
+	if holdErr != nil {
+		condition.Status = metav1.ConditionTrue
+		condition.Reason = "InvalidHold"
+		condition.Message = holdErr.Error() + "; the hold was not applied; live activity and heartbeat protection still apply"
 	}
 	meta.SetStatusCondition(&activity.Status.Conditions, condition)
 	if reflect.DeepEqual(before.Status, activity.Status) {
