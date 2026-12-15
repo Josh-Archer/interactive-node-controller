@@ -22,6 +22,8 @@ signals:
     proc_root: /proc
     # Additional exact /proc/<pid>/comm matches; built-in Steam, gamescope,
     # Proton, and Wine detection is always active in game mode.
+    # Names longer than 15 bytes (the kernel comm limit) are confirmed by
+    # the basename of a cmdline argument, e.g. HorizonZeroDawn.exe.
     names: []
     command_line_contains: []
   nvidia:
