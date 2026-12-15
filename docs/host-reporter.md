@@ -99,6 +99,15 @@ Wine/preloader processes. `names` add exact `/proc/<pid>/comm` matches;
 `command_line_contains` are literal substring matches against NUL-normalized
 `cmdline` data. Wine preloader executables are also recognized through
 `/proc/<pid>/exe`, including when the game process has its own `comm` name.
+The packaged unit runs the reporter as an unprivileged user, and the kernel
+denies that user `/proc/<pid>/exe` for other users' processes, so Wine programs
+are also recognized from world-readable data alone: an `argv[0]` that is a
+Windows drive path ending in `.exe` (`C:\...\Game.exe`, `Z:\...`), or an
+`argv[0]` ending in `.exe` whose file name is the process `comm` (Wine sets
+`comm` to the program name, truncated to 15 bytes). Only `argv[0]` is checked,
+so a native process that mentions a `.exe` in a later argument stays idle. Wine
+helper processes such as `services.exe` exist only while a Wine prefix is
+running and are treated like the game.
 Neither custom match accepts regular expressions or shell fragments. A
 vanishing process is ignored, while a proc root with no readable processes is
 unknown rather than idle.
