@@ -86,7 +86,12 @@ When enabled, the reporter executes the configured absolute `loginctl` path
 with fixed argument arrays—never a shell. An active session whose type is in
 `graphical_types` reports interactive unless locked (`LockedHint=yes`) or idle
 (`IdleHint=yes`); locked or idle sessions report idle. If no active, interactive
-graphical session exists, it reports idle. A missing binary, timeout,
+graphical session exists, it reports idle. Only user-class sessions
+(`Class=user`, `user-early`, `user-incomplete`, `user-light`) count as
+interactive: a display-manager greeter (`Class=greeter`), lock screen
+(`lock-screen`), or background/manager session can be active and graphical with
+nobody signed in, so it reports idle. A session with no `Class` property (older
+logind) is treated as a user session. A missing binary, timeout,
 D-Bus/logind failure, or session inspection error degrades to unknown. Session
 identifiers are validated before reuse as command arguments.
 
