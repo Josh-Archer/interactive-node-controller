@@ -160,7 +160,8 @@ Content-Type: application/merge-patch+json
 {"status": { ...heartbeat fields... }}
 ```
 
-The API server must be HTTPS, namespace and name must be DNS labels, the CA is
+The API server must be HTTPS, the namespace must be a DNS label, the name must
+be a DNS subdomain (so an FQDN Node name such as `desktop.lan` works), the CA is
 explicit, and the bearer token is re-read before every request so an external
 enrollment mechanism can rotate it. Use the eventual Role shape in
 `examples/nodeactivity-rbac.yaml`: `patch` on `nodeactivities/status`,
