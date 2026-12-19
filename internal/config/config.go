@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -130,8 +132,16 @@ func Load(path string) (Config, error) {
 	}
 	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
 	decoder.KnownFields(true)
-	if err := decoder.Decode(&cfg); err != nil {
+	// An empty or comment-only file has no document and keeps the defaults.
+	if err := decoder.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("decode configuration: %w", err)
+	}
+	var extra yaml.Node
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return Config{}, fmt.Errorf("decode configuration: %w", err)
+		}
+		return Config{}, fmt.Errorf("decode configuration: multiple YAML documents are not supported")
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err

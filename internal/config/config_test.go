@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,34 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if !cfg.Agent.FailClosed || !cfg.Signals.Logind.Enabled || cfg.Signals.ActivityMode != "game" || cfg.Reporter.Mode != "stdout" {
 		t.Fatalf("unsafe defaults: %#v", cfg)
+	}
+}
+
+func TestLoadEmptyAndCommentOnlyKeepDefaults(t *testing.T) {
+	for name, contents := range map[string]string{
+		"empty":                "",
+		"comment only":         "# all defaults\n",
+		"document marker only": "---\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Load(writeConfig(t, contents))
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if !reflect.DeepEqual(cfg, Defaults()) {
+				t.Fatalf("Load() did not keep defaults: %#v", cfg)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsSecondYAMLDocument(t *testing.T) {
+	_, err := Load(writeConfig(t, "agent:\n  fail_closed: true\n---\nreporter:\n  mode: kubernetes\n"))
+	if err == nil || !strings.Contains(err.Error(), "multiple YAML documents") {
+		t.Fatalf("Load() error = %v, want multiple YAML documents", err)
+	}
+	if _, err := Load(writeConfig(t, "agent:\n  sample_interval: 5s\n---\n")); err == nil {
+		t.Fatal("trailing empty document accepted")
 	}
 }
 
