@@ -86,7 +86,12 @@ When enabled, the reporter executes the configured absolute `loginctl` path
 with fixed argument arrays—never a shell. An active session whose type is in
 `graphical_types` reports interactive unless locked (`LockedHint=yes`) or idle
 (`IdleHint=yes`); locked or idle sessions report idle. If no active, interactive
-graphical session exists, it reports idle. A missing binary, timeout,
+graphical session exists, it reports idle. Only user-class sessions
+(`Class=user`, `user-early`, `user-incomplete`, `user-light`) count as
+interactive: a display-manager greeter (`Class=greeter`), lock screen
+(`lock-screen`), or background/manager session can be active and graphical with
+nobody signed in, so it reports idle. A session with no `Class` property (older
+logind) is treated as a user session. A missing binary, timeout,
 D-Bus/logind failure, or session inspection error degrades to unknown. Session
 identifiers are validated before reuse as command arguments.
 
@@ -95,10 +100,23 @@ identifiers are validated before reuse as command arguments.
 When enabled, the reporter reads numeric directories below the configured
 absolute proc root. Built-in matches recognize a Steam `reaper` carrying an
 `AppId`, a Steam `SteamLaunch` reaper child, `gamescope`, Proton launchers, and
-Wine/preloader processes. `names` add exact `/proc/<pid>/comm` matches;
+Wine/preloader processes. `names` add exact `/proc/<pid>/comm` matches.
+The kernel truncates `comm` to 15 bytes, so a longer name (for example
+`HorizonZeroDawn.exe`) matches when `comm` equals its first 15 bytes and an
+argument in `cmdline` has the full name as its basename (`/` or `\`
+separated, so Wine paths work); a shared 15-byte prefix alone never matches.
 `command_line_contains` are literal substring matches against NUL-normalized
 `cmdline` data. Wine preloader executables are also recognized through
 `/proc/<pid>/exe`, including when the game process has its own `comm` name.
+The packaged unit runs the reporter as an unprivileged user, and the kernel
+denies that user `/proc/<pid>/exe` for other users' processes, so Wine programs
+are also recognized from world-readable data alone: an `argv[0]` that is a
+Windows drive path ending in `.exe` (`C:\...\Game.exe`, `Z:\...`), or an
+`argv[0]` ending in `.exe` whose file name is the process `comm` (Wine sets
+`comm` to the program name, truncated to 15 bytes). Only `argv[0]` is checked,
+so a native process that mentions a `.exe` in a later argument stays idle. Wine
+helper processes such as `services.exe` exist only while a Wine prefix is
+running and are treated like the game.
 Neither custom match accepts regular expressions or shell fragments. A
 vanishing process is ignored, while a proc root with no readable processes is
 unknown rather than idle.
@@ -147,7 +165,8 @@ Content-Type: application/merge-patch+json
 {"status": { ...heartbeat fields... }}
 ```
 
-The API server must be HTTPS, namespace and name must be DNS labels, the CA is
+The API server must be HTTPS, the namespace must be a DNS label, the name must
+be a DNS subdomain (so an FQDN Node name such as `desktop.lan` works), the CA is
 explicit, and the bearer token is re-read before every request so an external
 enrollment mechanism can rotate it. Use the eventual Role shape in
 `examples/nodeactivity-rbac.yaml`: `patch` on `nodeactivities/status`,

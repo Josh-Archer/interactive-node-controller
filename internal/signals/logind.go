@@ -25,13 +25,13 @@ func (p LogindProvider) Observe(ctx context.Context) (Activity, string, error) {
 	}
 	sessions := parseSessionIDs(string(output))
 	for _, session := range sessions {
-		properties, err := p.Runner.Run(ctx, p.Command, "show-session", session, "--property=Active", "--property=Type", "--property=IdleHint", "--property=LockedHint", "--no-pager")
+		properties, err := p.Runner.Run(ctx, p.Command, "show-session", session, "--property=Active", "--property=Type", "--property=IdleHint", "--property=LockedHint", "--property=Class", "--no-pager")
 		if err != nil {
 			return ActivityUnknown, "", fmt.Errorf("inspect logind session %s: %w", session, err)
 		}
-		active, sessionType, idleHint, lockedHint := parseSessionProperties(string(properties))
+		active, sessionType, idleHint, lockedHint, class := parseSessionProperties(string(properties))
 		_, graphical := p.GraphicalTypes[strings.ToLower(sessionType)]
-		if active && graphical && !idleHint && !lockedHint {
+		if active && graphical && !idleHint && !lockedHint && userSessionClass(class) {
 			return ActivityInteractive, fmt.Sprintf("active %s session %s", sessionType, session), nil
 		}
 	}
@@ -64,11 +64,26 @@ func safeSessionID(value string) bool {
 	return true
 }
 
-func parseSessionProperties(output string) (bool, string, bool, bool) {
+// userSessionClass reports whether a logind session class belongs to a person
+// at the seat. Display-manager greeters, lock screens, and background or
+// service-manager sessions can be active and graphical with nobody signed in,
+// so they never count as interactive. A missing Class (older logind) keeps the
+// previous behavior and counts as a user session.
+func userSessionClass(class string) bool {
+	switch class {
+	case "", "user", "user-early", "user-incomplete", "user-light":
+		return true
+	default:
+		return false
+	}
+}
+
+func parseSessionProperties(output string) (bool, string, bool, bool, string) {
 	var active bool
 	var sessionType string
 	var idleHint bool
 	var lockedHint bool
+	var class string
 	for _, line := range strings.Split(output, "\n") {
 		key, value, found := strings.Cut(strings.TrimSpace(line), "=")
 		if !found {
@@ -83,7 +98,9 @@ func parseSessionProperties(output string) (bool, string, bool, bool) {
 			idleHint = strings.EqualFold(value, "yes")
 		case "LockedHint":
 			lockedHint = strings.EqualFold(value, "yes")
+		case "Class":
+			class = strings.ToLower(strings.TrimSpace(value))
 		}
 	}
-	return active, sessionType, idleHint, lockedHint
+	return active, sessionType, idleHint, lockedHint, class
 }

@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -130,8 +132,16 @@ func Load(path string) (Config, error) {
 	}
 	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
 	decoder.KnownFields(true)
-	if err := decoder.Decode(&cfg); err != nil {
+	// An empty or comment-only file has no document and keeps the defaults.
+	if err := decoder.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("decode configuration: %w", err)
+	}
+	var extra yaml.Node
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return Config{}, fmt.Errorf("decode configuration: %w", err)
+		}
+		return Config{}, fmt.Errorf("decode configuration: multiple YAML documents are not supported")
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -217,8 +227,14 @@ func (c KubernetesConfig) Validate() error {
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.User != nil {
 		return fmt.Errorf("reporter.kubernetes.api_server must be an HTTPS origin without a path")
 	}
-	if !dnsLabel(c.Namespace) || !dnsLabel(c.Name) {
-		return fmt.Errorf("reporter.kubernetes namespace and name must be DNS labels")
+	if !dnsLabel(c.Namespace) {
+		return fmt.Errorf("reporter.kubernetes.namespace must be a DNS label")
+	}
+	// NodeActivity names are Kubernetes object names: DNS-1123 subdomains, so
+	// FQDN-style names such as "desktop.lan" are valid. Every dot-separated
+	// segment is a DNS label, so "." and ".." can never reach the request path.
+	if !dnsSubdomain(c.Name) {
+		return fmt.Errorf("reporter.kubernetes.name must be a DNS subdomain (lowercase labels separated by dots, at most 253 characters)")
 	}
 	if !filepath.IsAbs(c.TokenFile) || !filepath.IsAbs(c.CAFile) {
 		return fmt.Errorf("reporter.kubernetes token_file and ca_file must be absolute")
@@ -227,6 +243,20 @@ func (c KubernetesConfig) Validate() error {
 		return fmt.Errorf("reporter.kubernetes.timeout must be positive")
 	}
 	return nil
+}
+
+// dnsSubdomain reports whether value is a DNS-1123 subdomain: at most 253
+// characters of dot-separated DNS labels, with no empty label.
+func dnsSubdomain(value string) bool {
+	if len(value) < 1 || len(value) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(value, ".") {
+		if !dnsLabel(label) {
+			return false
+		}
+	}
+	return true
 }
 
 func dnsLabel(value string) bool {
