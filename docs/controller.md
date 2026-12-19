@@ -45,7 +45,12 @@ spec:
 For an ad-hoc session, set the NodeActivity annotation
 `availability.interactive-node.io/hold: "2h"`. The controller anchors the
 duration when first observed, applies the interactive taint while it is valid,
-and removes the annotation when it expires. Metrics `inc_window_active` and
+and removes the annotation when it expires. A value that is not a positive
+duration (for example `"2 hours"` or `"0s"`) is not applied: the controller
+leaves the annotation for you to fix, sets the `InvalidHold` condition to
+`True` with the bad value, and keeps reconciling heartbeat and live-activity
+protection. A fresh idle host fails closed with admission reason
+`invalid-hold` until the annotation is fixed or removed. Metrics `inc_window_active` and
 `inc_next_window_start_timestamp_seconds` report window state and the next start.
 
 The controller accepts `NodeActivity` enrollments only in its trusted namespace.
@@ -161,7 +166,7 @@ than `staleAfter`, and not further ahead than `heartbeat-skew`.
 `heartbeatAgeSeconds` is omitted when the timestamp is missing or further
 ahead than the tolerance. `reason` is a bounded admission code such as
 `fresh-idle`, `active-game`, `stale-heartbeat`, `missing-heartbeat`,
-`invalid-heartbeat`, or `invalid-schedule`.
+`invalid-heartbeat`, `invalid-schedule`, or `invalid-hold`.
 `burstTaint.configured`, `desired`, and `applied` describe the optional burst
 NoSchedule fence. `nextTransition` and `nextTransitionReason` (`heartbeat`,
 `hold`, or `window`) are the next clock boundary that can change that policy.
