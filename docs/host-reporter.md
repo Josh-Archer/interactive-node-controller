@@ -95,7 +95,11 @@ identifiers are validated before reuse as command arguments.
 When enabled, the reporter reads numeric directories below the configured
 absolute proc root. Built-in matches recognize a Steam `reaper` carrying an
 `AppId`, a Steam `SteamLaunch` reaper child, `gamescope`, Proton launchers, and
-Wine/preloader processes. `names` add exact `/proc/<pid>/comm` matches;
+Wine/preloader processes. `names` add exact `/proc/<pid>/comm` matches.
+The kernel truncates `comm` to 15 bytes, so a longer name (for example
+`HorizonZeroDawn.exe`) matches when `comm` equals its first 15 bytes and an
+argument in `cmdline` has the full name as its basename (`/` or `\`
+separated, so Wine paths work); a shared 15-byte prefix alone never matches.
 `command_line_contains` are literal substring matches against NUL-normalized
 `cmdline` data. Wine preloader executables are also recognized through
 `/proc/<pid>/exe`, including when the game process has its own `comm` name.

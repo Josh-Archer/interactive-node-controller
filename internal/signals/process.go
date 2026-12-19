@@ -40,8 +40,8 @@ func (p ProcessProvider) Observe(_ context.Context) (Activity, string, error) {
 		readable++
 		name := strings.TrimSpace(string(comm))
 		executable, _ := os.Readlink(filepath.Join(processRoot, "exe"))
-		if _, matched := p.Names[name]; matched {
-			return ActivityGame, fmt.Sprintf("process name %q matched (pid %s)", name, entry.Name()), nil
+		if configured, matched := p.matchName(name, string(cmdline)); matched {
+			return ActivityGame, fmt.Sprintf("process name %q matched (pid %s)", configured, entry.Name()), nil
 		}
 		commandLine := strings.ReplaceAll(string(cmdline), "\x00", " ")
 		if matched, reason := builtInGameMatch(name, commandLine, executable); matched {
@@ -57,6 +57,52 @@ func (p ProcessProvider) Observe(_ context.Context) (Activity, string, error) {
 		return ActivityUnknown, "", fmt.Errorf("no readable processes in %s", p.ProcRoot)
 	}
 	return ActivityIdle, "no configured game process matched", nil
+}
+
+// maxCommLen is TASK_COMM_LEN-1: the kernel truncates /proc/<pid>/comm to
+// this many bytes, so a longer configured name can never equal comm exactly.
+const maxCommLen = 15
+
+// matchName reports which configured name matches a process. Names that fit
+// in comm must equal it exactly. Longer names match when comm equals the
+// kernel-truncated name and an argv element's basename (split on / or \ so
+// Wine paths work) equals the full name, so a shared 15-byte prefix alone
+// does not match.
+func (p ProcessProvider) matchName(comm, cmdline string) (string, bool) {
+	if _, matched := p.Names[comm]; matched {
+		return comm, true
+	}
+	var args []string
+	for name := range p.Names {
+		if len(name) <= maxCommLen || strings.TrimSpace(name[:maxCommLen]) != comm {
+			continue
+		}
+		if args == nil {
+			args = strings.Split(cmdline, "\x00")
+		}
+		for _, arg := range args {
+			// The second check covers processes that rewrote argv into a
+			// single space-separated string (setproctitle).
+			if argBase(arg) == name || argBase(firstField(arg)) == name {
+				return name, true
+			}
+		}
+	}
+	return "", false
+}
+
+func argBase(arg string) string {
+	if i := strings.LastIndexAny(arg, `/\`); i >= 0 {
+		return arg[i+1:]
+	}
+	return arg
+}
+
+func firstField(arg string) string {
+	if fields := strings.Fields(arg); len(fields) > 0 {
+		return fields[0]
+	}
+	return ""
 }
 
 func builtInGameMatch(name, commandLine, executable string) (bool, string) {
