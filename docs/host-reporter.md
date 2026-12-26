@@ -53,7 +53,7 @@ Every status contains:
 
 - `state`: `active`, `idle`, `unknown`, or `stale`;
 - `activity`: `game`, `interactive`, `idle`, or `unknown`;
-- `reason`: the winning observation or degradation reason;
+- `reason`: the winning observation or degradation reason, bounded to the CRD's 1024-byte `status.reason` limit, with a `... (truncated)` marker when cut, so an oversized provider message never makes the API server reject a heartbeat;
 - `observedAt` and `heartbeatAt` timestamps;
 - `generation`, incremented when state or activity changes; and
 - `failClosed: true`.

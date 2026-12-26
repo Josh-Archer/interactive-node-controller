@@ -589,6 +589,17 @@ func TestCollectConvertsProviderErrorsToUnknown(t *testing.T) {
 	}
 }
 
+func TestNVIDIAInvalidUtilizationErrorIsShortened(t *testing.T) {
+	line := "GPU-FAULT " + strings.Repeat("x", 2000)
+	_, err := parseUtilization(line + "\n")
+	if err == nil {
+		t.Fatal("garbage utilization line unexpectedly parsed")
+	}
+	if len(err.Error()) > 200 || !strings.Contains(err.Error(), "GPU-FAULT") {
+		t.Fatalf("utilization error not shortened (%d bytes): %.80q", len(err.Error()), err.Error())
+	}
+}
+
 func TestLogindSessionClassGatesInteractive(t *testing.T) {
 	for _, test := range []struct {
 		name  string
