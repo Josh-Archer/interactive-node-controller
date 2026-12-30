@@ -65,6 +65,14 @@ func (e *Evaluator) Next(observations []signals.Observation, now time.Time) repo
 			}
 		}
 	} else {
+		// The reporter loop can stall (for example during a slow report), so
+		// the first observation after a stale period may itself be successful.
+		// Treat that gap like any other stale period and re-earn the activity.
+		if !e.lastGood.IsZero() && now.Sub(e.lastGood) >= e.staleAfter {
+			e.current = signals.ActivityUnknown
+			e.pending = signals.ActivityUnknown
+			e.pendingCount = 0
+		}
 		e.lastGood = now
 		observedAt = now
 		if candidate == e.current {
